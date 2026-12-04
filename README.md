@@ -44,8 +44,13 @@ it never lands in the middle of a command's output.
 
 ## Install
 
-Clone this repository, for example to `~/rex-shell-progress`, and source the
-file for your shell from its rc file:
+Clone this repository, for example to `~/rex-shell-progress`:
+
+```sh
+git clone https://github.com/bayoudhi/rex-shell-progress ~/rex-shell-progress
+```
+
+and source the file for your shell from its rc file:
 
 ```sh
 # ~/.zshrc
@@ -62,6 +67,13 @@ Then open a new tab, run `sleep 5`, and switch to another tab while it runs.
 
 The file does nothing outside Rex (no `REX_BLOCK`), inside tmux, or inside a
 Herdr pane, so the same rc file works everywhere.
+
+To update, run `git -C ~/rex-shell-progress pull` and open a new tab.
+
+Something wrong in your setup? [Open an issue](https://github.com/bayoudhi/rex-shell-progress/issues)
+with your shell and its version, your prompt or plugin manager (oh-my-zsh,
+starship, atuin, …), and what `rex block call -b <block> program_status`
+shows (see [Checking it](#checking-it)).
 
 ## Configuration
 
