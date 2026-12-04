@@ -13,8 +13,12 @@
 # Only in a Rex terminal, and not inside tmux or a Herdr pane.
 [[ -n ${REX_BLOCK-} && -z ${TMUX-} && -z ${HERDR_PANE_ID-} ]] || return 0
 
+# Sourcing the file again (say, `source ~/.zshrc`) keeps the hook state, so
+# the command that sourced it still gets its final report.
 typeset -g _rsp_reply=
-typeset -g _rsp_shown=0
+typeset -g _rsp_shown=${_rsp_shown:-0}
+typeset -g _rsp_start=${_rsp_start-}
+typeset -g _rsp_cur_app=${_rsp_cur_app-}
 
 typeset -ga _rsp_default_ignore
 _rsp_default_ignore=(
@@ -251,5 +255,46 @@ _rsp_report_final() {
   _rsp_shown=1
 }
 
+# _rsp_now_ms: the wall clock in whole milliseconds.
+_rsp_now_ms() {
+  emulate -L zsh
+  _rsp_reply=$(( epochtime[1] * 1000 + epochtime[2] / 1000000 ))
+}
+
+# Before each command. $1 is the line as typed, $2 the line with aliases
+# expanded.
+_rsp_preexec() {
+  emulate -L zsh
+  _rsp_program "${2:-$1}"
+  if _rsp_ignored "$_rsp_reply"; then
+    (( _rsp_shown )) && _rsp_report_clear
+    _rsp_start=
+    return 0
+  fi
+  _rsp_app "$_rsp_reply"
+  _rsp_cur_app=$_rsp_reply
+  _rsp_report_working "$1" "$_rsp_cur_app"
+  _rsp_now_ms
+  _rsp_start=$_rsp_reply
+}
+
+# Before each prompt.
+_rsp_precmd() {
+  local code=$?
+  emulate -L zsh
+  [[ -n $_rsp_start ]] || return 0
+  _rsp_now_ms
+  local -i ms=$(( _rsp_reply - _rsp_start ))
+  _rsp_start=
+  _rsp_report_final $code $ms "$_rsp_cur_app"
+}
+
+zmodload zsh/datetime 2>/dev/null
+
+# Hooks only in interactive shells, and only once.
+[[ -o interactive ]] || return 0
 (( ${+_rsp_loaded} )) && return 0
 typeset -g _rsp_loaded=1
+autoload -Uz add-zsh-hook
+add-zsh-hook preexec _rsp_preexec
+add-zsh-hook precmd _rsp_precmd
