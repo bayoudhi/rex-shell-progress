@@ -196,5 +196,57 @@ class Zsh(Base):
             self.assertQuiet(s)
 
 
+SHIM = (Path(__file__).resolve().parent / "fixtures" / "bash_preexec_shim.bash").read_text()
+
+
+def bash_version():
+    import subprocess
+    out = subprocess.run(["bash", "-c", "echo ${BASH_VERSINFO[0]} ${BASH_VERSINFO[1]}"],
+                         capture_output=True, text=True).stdout.split()
+    return tuple(int(x) for x in out)
+
+
+@unittest.skipUnless("bash" in harness.shells(), "bash hook or bash missing")
+class Bash(Base):
+    def test_alias_reaches_ignore_list(self):
+        with Session("bash", env={**T0, "RSP_IGNORE_EXTRA": "sleep"},
+                     rc_before="shopt -s expand_aliases; alias zz='FOO=1 command sleep'") as s:
+            s.run("zz 0")
+            self.assertEqual(got(s), [])
+
+    def test_existing_debug_trap_left_alone(self):
+        with Session("bash", env=T0, rc_before="trap ': user-trap' DEBUG") as s:
+            s.run("false")
+            s.run("trap -p DEBUG")
+            self.assertEqual(got(s), [])
+            self.assertIn(b"user-trap", harness.strip_reports(s.output))
+
+    def test_bash_preexec_used(self):
+        with Session("bash", env=T0, rc_before=SHIM) as s:
+            s.run("false")
+            s.run("echo hi | cat")
+            self.assertEqual(states(s), ["working", "error", "working", "done"])
+
+    def test_prompt_command_kept(self):
+        with Session("bash", env=T0, rc_before="PROMPT_COMMAND='true'") as s:
+            s.run("false")
+            self.assertEqual(states(s)[-1:], ["error"])
+
+    def test_set_u(self):
+        with Session("bash", env=T0, rc_after="set -u") as s:
+            s.run("false")
+            s.run("")
+            s.run("true")
+            self.assertEqual(states(s), ["working", "error", "working", "done"])
+            self.assertNotIn(b"unbound variable", harness.strip_reports(s.output))
+
+    @unittest.skipUnless(bash_version() >= (5, 1), "PROMPT_COMMAND arrays need bash 5.1")
+    def test_prompt_command_array(self):
+        with Session("bash", env=T0, rc_before="PROMPT_COMMAND=(true true)") as s:
+            s.run("false")
+            s.run("")
+            self.assertEqual(states(s), ["working", "error"])
+
+
 if __name__ == "__main__":
     unittest.main()
