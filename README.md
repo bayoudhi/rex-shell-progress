@@ -16,10 +16,17 @@ ends, the tab keeps a marker that says how it went:
 | is killed by a signal, such as Ctrl+C | idle | `SIGINT · 3s` |
 | takes less than 2 seconds | nothing | |
 
+![demo](demo/app.gif)
+
+*`ls` leaves no trace. `sleep 6` puts Rex's working dots on the `build` tab,
+and they keep going while you work in `notes`. When it ends, the tab keeps
+its done marker, the blue dot on its icon. Recorded with
+[`demo/app.sh`](demo/app.sh).*
+
 The marker stays until your next command. Rex shows the state the way it does
 for any program that reports one:
 
-- the working indicator on the header of tabs you are not looking at,
+- the working indicator on the command's tab,
 - a marker in the session picker for sessions with a finished command,
 - the message in the tab's hover card and in Activity,
 - the Dock badge, which counts tabs with something you haven't seen.
@@ -106,7 +113,6 @@ message.
 
 ## Limits
 
-- Rex draws the working indicator only on tabs you are not looking at.
 - There is no live timer: the shell reports when a command starts and when it
   ends, and never writes to the terminal while the command owns it.
 - bash 3.2 and 4 have no sub-second clock, so there the threshold is accurate
