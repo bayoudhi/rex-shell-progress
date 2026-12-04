@@ -248,5 +248,21 @@ class Bash(Base):
             self.assertEqual(states(s), ["working", "error"])
 
 
+@unittest.skipUnless("fish" in harness.shells(), "fish hook or fish missing")
+class Fish(Base):
+    def test_postexec_handler_before_ours_keeps_exit_code(self):
+        rc = "function _x --on-event fish_postexec; true; end"
+        with Session("fish", env=T0, rc_before=rc) as s:
+            s.run("false")
+            self.assertEqual(states(s)[-1:], ["error"])
+
+    def test_cmd_duration_drives_threshold(self):
+        with Session("fish", env={"RSP_THRESHOLD": "1"}) as s:
+            s.run("sleep 1.3")
+            self.assertEqual(got(s)[-1], ("done", "sleep", "ok · 1s"))
+            s.run("true")
+            self.assertEqual(states(s)[-1:], ["clear"])
+
+
 if __name__ == "__main__":
     unittest.main()
