@@ -33,7 +33,7 @@ it never lands in the middle of a command's output.
 
 - Rex 0.1.0-preview.15 or later.
 - zsh 5.0 or later, bash 3.2 or later, or fish 3.1 or later. Tested with zsh
-  5.9, bash 3.2.57 and fish 4.8.
+  5.9, bash 3.2.57 and 5.2, and fish 3.7 and 4.8.
 
 ## Install
 
@@ -44,7 +44,7 @@ file for your shell from its rc file:
 # ~/.zshrc
 source ~/rex-shell-progress/shell/rex-shell-progress.zsh
 
-# ~/.bashrc (after anything that loads bash-preexec, such as atuin)
+# ~/.bashrc (best at the end)
 source ~/rex-shell-progress/shell/rex-shell-progress.bash
 
 # ~/.config/fish/config.fish
@@ -82,6 +82,9 @@ The program is the first word of the command, after `NAME=value`
 assignments and the wrappers `command`, `builtin`, `exec`, `env`, `nohup` and
 `time`. In zsh and in bash without bash-preexec, aliases are expanded first.
 
+A command line that starts with a space, the usual way to keep it out of
+history, sends only the program's name, not the line.
+
 ```sh
 export RSP_THRESHOLD=5             # zsh, bash
 export RSP_IGNORE_EXTRA="npm yarn"
@@ -108,14 +111,18 @@ message.
   ends, and never writes to the terminal while the command owns it.
 - bash 3.2 and 4 have no sub-second clock, so there the threshold is accurate
   to about a second.
-- In bash with bash-preexec loaded, aliases reach the ignore list under the
-  alias's own name. Without bash-preexec, the hook uses a `DEBUG` trap, and
-  stays off if something else already owns that trap.
+- In bash, the hooks install at the first prompt. With bash-preexec loaded
+  (atuin, for example) they use it, and aliases reach the ignore list under
+  the alias's own name. Without it they use a `DEBUG` trap, and stay off if
+  something else already set one. A `PROMPT_COMMAND` entry added after this
+  file that is more than one simple command (such as `[[ … ]] && …`) is
+  taken for the first command of the session; sourcing the file at the end
+  of `~/.bashrc` avoids that.
 - In bash, the message is read from `history 1`; a command your history
   leaves out (for example with `HISTCONTROL=ignorespace`) shows the previous
   history line.
-- fish runs `base64` once per report, and `od` for lines that are not plain
-  ASCII, which costs a few milliseconds per command.
+- fish runs `base64` once per report, and `od` for a line with bytes that
+  are not UTF-8, which costs a few milliseconds per command.
 - Off inside tmux and Herdr panes. Shells reached with plain `ssh` from a Rex
   tab are not covered; shells on a Rex server are, since Rex sets `REX_BLOCK`
   there.

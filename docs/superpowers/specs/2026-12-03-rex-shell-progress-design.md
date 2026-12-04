@@ -119,12 +119,18 @@ trap; fish `fish_preexec`):
   assignments and the wrappers `command`, `builtin`, `exec`, `env`, `nohup`,
   `time`. Take its basename.
 - If the program is on the ignore list, report nothing now or at the end.
+- If the program is `exit` or `logout`, report nothing: the shell is going
+  away and nothing would replace a working report. (Added after the final
+  review.)
 - Otherwise print
   `ESC ] 7501 ; state=working:app=<program>:msg=<base64 command line> ESC \`.
   The command line is collapsed to one line and cut to a safe length.
   Control characters (C0, DEL and C1) become spaces and bytes that are not
   valid UTF-8 become `?`, because Rex discards a report that has either. A
   program name outside `[A-Za-z0-9_.+-]{1,32}` is sent as `shell`.
+  A command line that starts with a space, the usual way to keep a line out
+  of history, sends only the program name as its message. (Added after the
+  final review.)
 - Record the start time.
 
 **After each command** (zsh `precmd`; bash `PROMPT_COMMAND`; fish
@@ -185,7 +191,9 @@ Publishing to GitHub is a later decision for the user.
   `base64` process per command. Measure the prompt cost either way.
 - bash: use bash-preexec when it is loaded, otherwise a `DEBUG` trap, and
   never install a second `DEBUG` trap over someone else's — the same rules as
-  herdr-shell-progress's `shell/init.bash`.
+  herdr-shell-progress's `shell/init.bash`. (Built: the hooks install at the
+  first prompt, since bash hides an existing `DEBUG` trap inside a sourced
+  file, and the user's `$_`, `$?` and `PROMPT_COMMAND` stay as they were.)
 - The test harness.
 - Exact cut lengths, within the protocol's limits (`msg` at most 2048 bytes
   decoded, `app` at most 32 characters).
