@@ -52,6 +52,13 @@ class Functions(unittest.TestCase):
         if not harness.shells():
             raise AssertionError("no hook file has a shell installed to run it")
 
+    def test_every_shell_is_tested(self):
+        import shutil
+        for sh, path in harness.HOOKS.items():
+            self.assertTrue(path.exists(), path)
+            if shutil.which(sh):
+                self.assertIn(sh, harness.shells())
+
     def table(self, fn, rows):
         for sh in harness.shells():
             for arg, expected in rows:
