@@ -266,14 +266,21 @@ _rsp_now_ms() {
 _rsp_preexec() {
   emulate -L zsh
   _rsp_program "${2:-$1}"
+  _rsp_start=
+  # Leaving a shell: nothing would replace a working report.
+  [[ $_rsp_reply == (exit|logout) ]] && return 0
   if _rsp_ignored "$_rsp_reply"; then
     (( _rsp_shown )) && _rsp_report_clear
-    _rsp_start=
     return 0
   fi
   _rsp_app "$_rsp_reply"
   _rsp_cur_app=$_rsp_reply
-  _rsp_report_working "$1" "$_rsp_cur_app"
+  # A leading space keeps a line out of history: send only the program.
+  if [[ $1 == [[:space:]]* ]]; then
+    _rsp_report_working "$_rsp_cur_app" "$_rsp_cur_app"
+  else
+    _rsp_report_working "$1" "$_rsp_cur_app"
+  fi
   _rsp_now_ms
   _rsp_start=$_rsp_reply
 }

@@ -166,6 +166,22 @@ class Generic(Base):
             self.assertEqual(states(s), ["working", "done"])
         self.each(check, T0)
 
+    def test_exit_reports_nothing(self):
+        # Leaving a nested shell must not leave a working spinner behind.
+        def check(s):
+            s.type("exit\n")
+            s.wait_exit()
+            self.assertNotIn("exit", [p[1] for p in got(s)])
+        self.each(check, T0)
+
+    def test_leading_space_hides_line(self):
+        # A leading space keeps a line out of history; keep it out of Rex too.
+        def check(s):
+            s.run(" echo secret")
+            working = [p for p in got(s) if p[0] == "working"]
+            self.assertEqual(working, [("working", "echo", "echo")])
+        self.each(check, T0)
+
     def test_no_stderr_noise(self):
         def check(s):
             s.run("false")
@@ -218,14 +234,82 @@ class Bash(Base):
         with Session("bash", env=T0, rc_before="trap ': user-trap' DEBUG") as s:
             s.run("false")
             s.run("trap -p DEBUG")
+            s.run('echo "PC=[$PROMPT_COMMAND]"')
             self.assertEqual(got(s), [])
-            self.assertIn(b"user-trap", harness.strip_reports(s.output))
+            out = harness.strip_reports(s.output)
+            self.assertIn(b"user-trap", out)
+            self.assertNotIn(b"_rsp_capture", out)  # PROMPT_COMMAND untouched
+
+    def test_dollar_underscore_kept(self):
+        with Session("bash", env=T0) as s:
+            s.run("mkdir -p d && cd $_ && pwd")
+            s.run("echo hello world")
+            s.run("echo last=$_")
+            out = harness.strip_reports(s.output)
+            self.assertNotIn(b"No such file", out)
+            self.assertIn(b"last=world", out)
+
+    def test_leading_space_hidden_without_history(self):
+        # ignorespace keeps the line out of history, and there is no earlier
+        # line: only the program may be sent.
+        with Session("bash", env=T0, rc_before="HISTCONTROL=ignorespace") as s:
+            s.run(" echo secret")
+            self.assertEqual(got(s)[0], ("working", "echo", "echo"))
+
+    def test_user_prompt_command_sees_exit_code(self):
+        # Entries set before and after our line both see the command's $?.
+        before = '_u() { local r=$?; echo "before-sees=$r"; return $r; }; PROMPT_COMMAND=_u'
+        after = ('_v() { echo "after-sees=$?"; }; '
+                 'PROMPT_COMMAND="$PROMPT_COMMAND"$\'\\n\'_v')
+        with Session("bash", env=T0, rc_before=before, rc_after=after) as s:
+            s.run("false")
+            out = harness.strip_reports(s.output)
+            self.assertIn(b"before-sees=1", out)
+            self.assertIn(b"after-sees=1", out)
+            self.assertEqual(states(s), ["working", "error"])
+
+    def test_prompt_command_with_trailing_semicolon(self):
+        rc = 'export PROMPT_COMMAND="history -a; "'
+        with Session("bash", env=T0, rc_before=rc) as s:
+            s.run("false")
+            self.assertNotIn(b"syntax error", s.output)
+            self.assertEqual(states(s), ["working", "error"])
+
+    def test_prompt_command_appended_after_us(self):
+        rc = 'export PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND; }history -a"'
+        with Session("bash", env=T0, rc_after=rc) as s:
+            s.run("false")
+            s.run("")
+            self.assertEqual(states(s), ["working", "error"])
+
+    def test_prompt_command_prepended_after_us(self):
+        rc = '_pre() { :; }; PROMPT_COMMAND="_pre;$PROMPT_COMMAND"'
+        with Session("bash", env=T0, rc_after=rc) as s:
+            s.run("false")
+            s.run("")
+            self.assertEqual(states(s), ["working", "error"])
+
+    @unittest.skipUnless(bash_version() >= (4, 0), "bind -x sets READLINE_* from bash 4")
+    def test_key_binding_at_idle_prompt(self):
+        rc = "_w() { :; }; bind -x '\"\\C-t\": _w'"
+        with Session("bash", env=T0, rc_before=rc) as s:
+            s.run("false")
+            s.type("\x14")
+            s.wait_prompt()  # readline draws the prompt again after the binding
+            s.run("true")
+            self.assertEqual(states(s), ["working", "error", "working", "done"])
+            self.assertNotIn("_w", [p[1] for p in got(s)])
 
     def test_bash_preexec_used(self):
-        with Session("bash", env=T0, rc_before=SHIM) as s:
-            s.run("false")
-            s.run("echo hi | cat")
-            self.assertEqual(states(s), ["working", "error", "working", "done"])
+        for where in ("rc_before", "rc_after"):  # loaded before or after us
+            with self.subTest(where), Session("bash", env=T0, **{where: SHIM}) as s:
+                s.run("false")
+                s.run("echo hi | cat")
+                s.run(" echo secret")
+                self.assertEqual(states(s), ["working", "error", "working", "done",
+                                             "working", "done"])
+                self.assertEqual(got(s)[4], ("working", "echo", "echo"))
+                self.assertNotIn(b"_rsp_install", harness.strip_reports(s.output))
 
     def test_prompt_command_kept(self):
         with Session("bash", env=T0, rc_before="PROMPT_COMMAND='true'") as s:

@@ -74,6 +74,17 @@ class Functions(unittest.TestCase):
     def test_text(self):
         self.table("_rsp_text", TEXT)
 
+    def test_text_valid_utf8_needs_no_tools(self):
+        # Valid UTF-8, the usual non-ASCII line, must not need a process.
+        rows = [("café ✓ \u0085x", "café ✓ x"), ("é" * 150, "é" * 100 + "…"),
+                ("日本語" * 30, "日本語" * 22 + "…")]
+        for sh in harness.shells():
+            for arg, expected in rows:
+                with self.subTest(sh, arg=arg[:6]):
+                    got = harness.reply(sh, "_rsp_text", arg,
+                                        env={"PATH": "/nonexistent"})
+                    self.assertEqual(got, expected)
+
     def test_b64(self):
         self.table("_rsp_b64", [(s, b64(s)) for s in B64])
 

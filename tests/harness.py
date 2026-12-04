@@ -50,12 +50,13 @@ def _encode(text):
 
 
 def _argv(shell, script):
+    exe = shutil.which(shell).encode()  # absolute, so tests may change PATH
     if shell == "zsh":
-        return [b"zsh", b"-f", b"-c", script]
+        return [exe, b"-f", b"-c", script]
     if shell == "bash":
-        return [b"bash", b"--norc", b"--noprofile", b"-c", script]
+        return [exe, b"--norc", b"--noprofile", b"-c", script]
     if shell == "fish":
-        return [b"fish", b"--no-config", b"-c", script]
+        return [exe, b"--no-config", b"-c", script]
     raise ValueError(shell)
 
 
@@ -224,6 +225,9 @@ class Session:
         self._wait(lambda: self._prompts() >= target, timeout, f"{n} prompt(s)")
         with self._cond:
             self.seen = self._prompts()
+
+    def wait_exit(self, timeout=10):
+        self._wait(lambda: self._eof, timeout, "the shell to exit")
 
     def wait_for(self, pattern, timeout=10):
         self._wait(lambda: pattern in self._buf, timeout, repr(pattern))

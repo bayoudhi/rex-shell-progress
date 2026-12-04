@@ -2,8 +2,9 @@
 #
 # Reports each command to Rex with the Program Status Protocol (OSC 7501), so
 # a slow command shows Rex's working spinner on a tab you have left, and leaves
-# a done, error or idle marker when it ends. Source this file from ~/.bashrc,
-# after anything that loads bash-preexec (such as atuin).
+# a done, error or idle marker when it ends. Source this file from ~/.bashrc.
+# The hooks install at the first prompt, so it works before or after
+# bash-preexec, atuin or starship.
 #
 # Settings, read at each command:
 #   RSP_THRESHOLD     seconds before a command counts as slow (default 2)
@@ -274,22 +275,31 @@ _rsp_now_ms() {
 # typed; the program name comes from NAME_SOURCE when given.
 _rsp_preexec() {
   _rsp_program "${2-$1}"
+  _rsp_start=
+  # Leaving a shell: nothing would replace a working report.
+  case $_rsp_reply in exit|logout) return 0 ;; esac
   if _rsp_ignored "$_rsp_reply"; then
     (( _rsp_shown )) && _rsp_report_clear
-    _rsp_start=
     return 0
   fi
   _rsp_app "$_rsp_reply"
   _rsp_cur_app=$_rsp_reply
-  _rsp_report_working "$1" "$_rsp_cur_app"
+  # A leading space keeps a line out of history: send only the program.
+  if [[ $1 == [[:space:]]* ]]; then
+    _rsp_report_working "$_rsp_cur_app" "$_rsp_cur_app"
+  else
+    _rsp_report_working "$1" "$_rsp_cur_app"
+  fi
   _rsp_now_ms
   _rsp_start=$_rsp_reply
 }
 
-# First thing before each prompt: keep the exit code.
+# First thing before each prompt: keep the exit code, and hand it on to the
+# rest of PROMPT_COMMAND.
 _rsp_capture() {
   _rsp_status=$?
   _rsp_armed=0
+  return $_rsp_status
 }
 
 # Last thing before each prompt: report the result, then wait for the next
@@ -305,20 +315,85 @@ _rsp_precmd() {
   _rsp_armed=1
 }
 
+# _rsp_in_prompt_command CMD: status 0 when CMD is one of the commands in
+# PROMPT_COMMAND, as bash-preexec checks, so it is never taken for a command
+# the user typed.
+_rsp_in_prompt_command() {
+  local IFS=';' pc part cmd=$1
+  pc=${PROMPT_COMMAND[*]-}
+  pc=${pc//$'\n'/;}
+  cmd=${cmd#"${cmd%%[![:space:]]*}"}
+  cmd=${cmd%"${cmd##*[![:space:]]}"}
+  while [[ -n $pc ]]; do
+    part=${pc%%;*}
+    if [[ $part == "$pc" ]]; then pc=; else pc=${pc#*;}; fi
+    part=${part#"${part%%[![:space:]]*}"}
+    part=${part%"${part##*[![:space:]]}"}
+    [[ -n $part && $part == "$cmd" ]] && return 0
+  done
+  return 1
+}
+
 # The DEBUG trap, when bash-preexec is not loaded. Runs before every simple
-# command; acts on the first one after a prompt.
+# command and acts on the first one the user typed after a prompt. The trap
+# passes "$_" so that $_ keeps its value for the user's next command.
 _rsp_debug_trap() {
   local cmd=$BASH_COMMAND line
   [[ ${_rsp_armed-} == 1 ]] || return 0
   # An empty line runs PROMPT_COMMAND straight away: stay armed.
   [[ $cmd == _rsp_capture ]] && return 0
+  # Key bindings (bind -x) and completion run commands at the prompt.
+  [[ -n ${READLINE_POINT+x}${COMP_LINE+x}${COMP_POINT+x} ]] && return 0
+  _rsp_in_prompt_command "$cmd" && return 0
   _rsp_armed=0
+  # "  123  line" or "  123* line": keep the line's own leading spaces.
   line=$(HISTTIMEFORMAT= builtin history 1)
-  line=${line#"${line%%[![:space:]]*}"}
-  line=${line#*[[:space:]]}
-  line=${line#"${line%%[![:space:]]*}"}
-  [[ -n $line ]] || line=$cmd
+  line=${line#"${line%%[!$' \t']*}"}
+  line=${line#"${line%%[!0123456789]*}"}
+  line=${line:2}
+  # Nothing in history: send only the program, as for a hidden line.
+  [[ -n ${line//[[:space:]]/} ]] || line=" $cmd"
   _rsp_preexec "$line" "$cmd"
+}
+
+# _rsp_use_bash_preexec: hook into bash-preexec, which owns the DEBUG trap.
+_rsp_use_bash_preexec() {
+  preexec_functions+=(_rsp_preexec)
+  precmd_functions=(_rsp_capture ${precmd_functions[@]+"${precmd_functions[@]}"} _rsp_precmd)
+}
+
+# What this file adds to PROMPT_COMMAND. The trap is read here, at the top
+# level: inside a function or a sourced file, bash hides the DEBUG trap.
+_rsp_install_cmd='_rsp_install "$(trap -p DEBUG)"'
+
+# _rsp_install DEBUG_TRAP: runs from PROMPT_COMMAND at the first prompt, so
+# that it sees a DEBUG trap set anywhere in the rc files, and bash-preexec
+# (atuin, starship) loaded after this file. Afterwards it stays in
+# PROMPT_COMMAND without the trap argument, handing on the exit code.
+_rsp_install() {
+  local ret=$?
+  [[ -z ${_rsp_installed-} ]] || return $ret
+  _rsp_installed=1
+  # Drop the trap lookup: it would cost a fork at every prompt.
+  if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == 'declare -a'* ]]; then
+    PROMPT_COMMAND=("${PROMPT_COMMAND[@]//"$_rsp_install_cmd"/_rsp_install}")
+  else
+    PROMPT_COMMAND=${PROMPT_COMMAND//"$_rsp_install_cmd"/_rsp_install}
+  fi
+  if [[ -n ${bash_preexec_imported-}${__bp_imported-} ]]; then
+    _rsp_use_bash_preexec
+    return $ret
+  fi
+  [[ -z $1 ]] || return $ret
+  if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == 'declare -a'* ]]; then
+    PROMPT_COMMAND=(_rsp_capture "${PROMPT_COMMAND[@]}" _rsp_precmd)
+  else
+    PROMPT_COMMAND=$'_rsp_capture\n'"$PROMPT_COMMAND"$'\n_rsp_precmd'
+  fi
+  trap '_rsp_debug_trap "$_"' DEBUG
+  # The last command here: the trap runs for the rest of this function, and
+  # must not take it for the user's command.
+  _rsp_armed=1
 }
 
 # Hooks only in interactive shells, and only once.
@@ -326,14 +401,13 @@ _rsp_debug_trap() {
 [[ -n ${_rsp_loaded-} ]] && return 0
 _rsp_loaded=1
 
-if declare -p preexec_functions >/dev/null 2>&1; then
-  preexec_functions+=(_rsp_preexec)
-  precmd_functions=(_rsp_capture ${precmd_functions[@]+"${precmd_functions[@]}"} _rsp_precmd)
-elif [[ -z $(trap -p DEBUG) ]]; then
-  trap '_rsp_debug_trap' DEBUG
-  if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == 'declare -a'* ]]; then
-    PROMPT_COMMAND=(_rsp_capture ${PROMPT_COMMAND[@]+"${PROMPT_COMMAND[@]}"} _rsp_precmd)
-  else
-    PROMPT_COMMAND="_rsp_capture${PROMPT_COMMAND:+;$PROMPT_COMMAND};_rsp_precmd"
-  fi
+if [[ -n ${bash_preexec_imported-}${__bp_imported-} ]]; then
+  # Already loaded: its install runs at the first prompt and would take
+  # anything after it in PROMPT_COMMAND for the first command.
+  _rsp_installed=1
+  _rsp_use_bash_preexec
+elif [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == 'declare -a'* ]]; then
+  PROMPT_COMMAND+=("$_rsp_install_cmd")
+else
+  PROMPT_COMMAND=${PROMPT_COMMAND:+$PROMPT_COMMAND$'\n'}$_rsp_install_cmd
 fi

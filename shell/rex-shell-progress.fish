@@ -59,28 +59,53 @@ if test -n "$REX_BLOCK"; and test -z "$TMUX"; and test -z "$HERDR_PANE_ID"
         end
     end
 
+    # _rsp_bytes TEXT: the length of valid UTF-8 TEXT in bytes, in
+    # _rsp_reply. Counts the characters of 2, 3 and 4 bytes with builtins.
+    function _rsp_bytes
+        set -l a (string replace -ra '[\x00-\x7f]' '' -- "$argv[1]")
+        set -l b (string replace -ra '[\x{80}-\x{7ff}]' '' -- "$a")
+        set -l c (string replace -ra '[\x{800}-\x{ffff}]' '' -- "$b")
+        set -g _rsp_reply (math (string length -- "$argv[1]") + (string length -- "$a") \
+            + (string length -- "$b") + (string length -- "$c"))
+    end
+
     # _rsp_text LINE: LINE as one line of text Rex accepts: control characters
     # become spaces, bytes that are not UTF-8 become "?", spaces collapse, and
     # the result is cut to 200 bytes on a character boundary, with "…" after
     # a cut.
     function _rsp_text
         set -l s "$argv[1]"
-        if not string match -qr '[^\x00-\x7f]' -- $s
-            # ASCII only: characters are bytes, no per-byte work.
+        # fish keeps each byte that is not UTF-8 as a character from U+F600
+        # to U+F6FF. Without one, the line is valid UTF-8 and builtins do it.
+        if not string match -qr '[\x{f600}-\x{f6ff}]' -- $s
             # Controls first: a newline would split the substitutions below.
-            set s (string replace -ra '[\x00-\x1f\x7f]' ' ' -- $s)
+            set s (string replace -ra '[\x00-\x1f\x7f-\x9f]' ' ' -- $s)
             set s (string sub -l 1024 -- $s)
             set s (string replace -ra '  +' ' ' -- $s)
             set s (string trim -c ' ' -- $s)
-            if test (string length -- "$s") -gt 200
-                set s (string sub -l 200 -- $s)…
+            _rsp_bytes "$s"
+            if test $_rsp_reply -gt 200
+                # The longest prefix of at most 200 bytes, by bisection.
+                set -l lo 0
+                set -l hi (string length -- "$s")
+                test $hi -le 200; or set hi 200
+                while test $lo -lt $hi
+                    set -l mid (math "ceil(($lo + $hi) / 2)")
+                    _rsp_bytes (string sub -l $mid -- $s)
+                    if test $_rsp_reply -le 200
+                        set lo $mid
+                    else
+                        set hi (math $mid - 1)
+                    end
+                end
+                set s (string sub -l $lo -- $s)…
             end
             set -g _rsp_reply "$s"
             return 0
         end
 
-        # Work on the bytes. Each unit is one output character, written as
-        # printf escapes, with its length in bytes.
+        # Not UTF-8: work on the bytes. Each unit is one output character,
+        # written as printf escapes, with its length in bytes.
         set -l b (string split -n ' ' -- (printf '%s' $s | od -An -v -tu1))
         set b $b[1..1024]
         set -l n (count $b)
@@ -295,14 +320,22 @@ if test -n "$REX_BLOCK"; and test -z "$TMUX"; and test -z "$HERDR_PANE_ID"
 
         function _rsp_preexec --on-event fish_preexec
             _rsp_program $argv[1]
+            set -g _rsp_start ''
+            # Leaving a shell: nothing would replace a working report.
+            contains -- "$_rsp_reply" exit logout; and return 0
             if _rsp_ignored "$_rsp_reply"
                 test "$_rsp_shown" = 1; and _rsp_report_clear
-                set -g _rsp_start ''
                 return 0
             end
             _rsp_app "$_rsp_reply"
             set -g _rsp_cur_app $_rsp_reply
-            _rsp_report_working $argv[1] $_rsp_cur_app
+            # A leading space keeps a line out of history: send only the
+            # program.
+            if string match -qr '^\s' -- $argv[1]
+                _rsp_report_working $_rsp_cur_app $_rsp_cur_app
+            else
+                _rsp_report_working $argv[1] $_rsp_cur_app
+            end
             set -g _rsp_start 1
         end
 
